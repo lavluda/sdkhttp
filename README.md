@@ -7,13 +7,23 @@
 [![License](https://img.shields.io/github/license/lavluda/sdkhttp)](https://github.com/lavluda/sdkhttp/blob/main/LICENSE)
 [![Open issues](https://img.shields.io/github/issues/lavluda/sdkhttp)](https://github.com/lavluda/sdkhttp/issues)
 
+**Trace, log and fake the requests of third-party SDKs in go.laravel.com.**
+
+[Install](#install) · [Quick start](#quick-start) · [Limits](#limits) · [License](#license)
+
 Connects third-party SDKs to the HTTP client of a [go.laravel.com](https://go.laravel.com)
 application. The requests of the SDK are then traced and logged, and tests can fake them
 with `go.laravel.com/httpclienttest`.
 
+## Install
+
 ```sh
 go get github.com/lavluda/sdkhttp
 ```
+
+Requires Go 1.27 or later.
+
+## Quick start
 
 ```go
 // An SDK that takes a context for each request:
@@ -42,4 +52,11 @@ supplies. Outside a test binary, the names have no effect.
 - The body of a request is read into memory. The body of a response is streamed.
 - `Bound` does not follow redirects.
 
-Requires Go 1.27 or later. MIT license.
+## Contributing
+
+Bug reports and pull requests are welcome. For a large change, please
+[open an issue](https://github.com/lavluda/sdkhttp/issues) first. Run `go test ./...` before you send a pull request.
+
+## License
+
+[MIT](https://github.com/lavluda/sdkhttp/blob/main/LICENSE)
