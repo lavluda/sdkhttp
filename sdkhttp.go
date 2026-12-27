@@ -77,6 +77,10 @@ func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
 		if err != nil {
 			return nil, err
 		}
+		// As net/http does, so that a body that was cut off is not sent as a whole one.
+		if req.ContentLength > 0 && req.ContentLength != int64(len(body)) {
+			return nil, fmt.Errorf("sdkhttp: ContentLength=%d with a body of %d bytes", req.ContentLength, len(body))
+		}
 	}
 
 	// The http.Client around this transport handles the timeout and redirects.
@@ -99,7 +103,13 @@ func (t transport) RoundTrip(req *http.Request) (*http.Response, error) {
 	if req.Body != nil && req.Body != http.NoBody {
 		client = client.Body(body, req.Header.Get("Content-Type"))
 	}
-	return client.Stream(req.Context(), req.Method, req.URL.String())
+	res, err := client.Stream(req.Context(), req.Method, req.URL.String())
+	// A ConnectionError hides that a deadline is a timeout, which an SDK reads from net.Error.
+	var failed *httpclient.ConnectionError
+	if req.Context().Err() != nil && errors.As(err, &failed) {
+		return nil, failed.Err
+	}
+	return res, err
 }
 
 type bound struct {
@@ -108,9 +118,19 @@ type bound struct {
 }
 
 func (b bound) RoundTrip(req *http.Request) (*http.Response, error) {
-	// The context of the request holds the timeout of the http.Client.
+	// The context of the request holds the timeout of the http.Client. Its deadline is
+	// copied, because a cancel would report a timeout as context.Canceled.
+	deadline, timed := req.Context().Deadline()
 	ctx, cancel := context.WithCancel(b.ctx)
-	stop := context.AfterFunc(req.Context(), cancel)
+	if timed {
+		cancel()
+		ctx, cancel = context.WithDeadline(b.ctx, deadline)
+	}
+	stop := context.AfterFunc(req.Context(), func() {
+		if !timed || !errors.Is(req.Context().Err(), context.DeadlineExceeded) {
+			cancel()
+		}
+	})
 	done := func() {
 		stop()
 		cancel()

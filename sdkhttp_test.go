@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -147,6 +148,63 @@ func TestTimeoutAndCancel(t *testing.T) {
 		}
 		cancel()
 	}
+}
+
+// An SDK tells a timeout, which it can retry, from the cancel of its caller.
+func TestTimeoutIsNotACancel(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/body" {
+			w.(http.Flusher).Flush()
+		}
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+	app := newApp(t)
+	const limit = 10 * time.Millisecond
+
+	for name, clients := range map[string]struct{ limited, open *http.Client }{
+		"client": {sdkhttp.Client(limit), sdkhttp.Client(0)},
+		"bound":  {sdkhttp.Bound(app.Context(), limit), sdkhttp.Bound(app.Context(), 0)},
+	} {
+		for _, path := range []string{"/headers", "/body"} {
+			check := func(kind string, err error) {
+				t.Helper()
+				var timeout net.Error
+				if !errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) || !errors.As(err, &timeout) || !timeout.Timeout() {
+					t.Errorf("%s %s, %s: %v is not a timeout", name, path, kind, err)
+				}
+			}
+			// The two timers of the deadline race, so one request proves little.
+			for range 20 {
+				_, _, err := send(t, clients.limited, app.Context(), "GET", server.URL+path, "")
+				check("timeout of the client", err)
+			}
+			ctx, cancel := context.WithTimeout(app.Context(), limit)
+			_, _, err := send(t, clients.open, ctx, "GET", server.URL+path, "")
+			check("deadline of the request", err)
+			cancel()
+
+			ctx, cancel = context.WithCancel(app.Context())
+			time.AfterFunc(limit, cancel)
+			if _, _, err := send(t, clients.open, ctx, "GET", server.URL+path, ""); !errors.Is(err, context.Canceled) || errors.Is(err, context.DeadlineExceeded) {
+				t.Errorf("%s %s: %v is not a cancel", name, path, err)
+			}
+		}
+	}
+}
+
+func TestABodyThatIsCutOffIsNotSent(t *testing.T) {
+	app := newApp(t)
+	fake := httpclienttest.New(app).Respond("*", httpclienttest.Text("faked"))
+	req, err := http.NewRequestWithContext(app.Context(), "PUT", "https://api.example.com/", io.NopCloser(strings.NewReader("abc")))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.ContentLength = 10
+	if _, err := sdkhttp.Client(0).Do(req); err == nil {
+		t.Error("no error")
+	}
+	fake.AssertSentCount(0)
 }
 
 func TestGuardKeepsAStub(t *testing.T) {
